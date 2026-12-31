@@ -2,6 +2,17 @@ export type Difficulty = "easy" | "medium" | "hard";
 export type QuestionType = "mc" | "short";
 export type UserRole = "student" | "coach";
 
+export interface RevisionTerm {
+  term: string;
+  definition: string;
+}
+
+export interface RevisionTable {
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
 export interface StudySection {
   id: string;
   roman: string;
@@ -11,6 +22,11 @@ export interface StudySection {
   summary: string;
   keyTopics: string[];
   studyTips: string[];
+  coreDefinitions: RevisionTerm[];
+  formulasAndRules: string[];
+  referenceTables?: RevisionTable[];
+  quickFacts: string[];
+  examTraps: string[];
 }
 
 export interface Question {
@@ -18,6 +34,7 @@ export interface Question {
   sectionId: string;
   difficulty: Difficulty;
   type: QuestionType;
+  bank?: "section" | "mock";
   prompt: string;
   options?: [string, string, string, string];
   correctIndex?: number;
@@ -38,8 +55,10 @@ export interface RegionalRound {
 
 export interface RegionalExam {
   id: string;
+  examNumber: number;
   title: string;
   subtitle: string;
+  focusTheme: string;
   recommendedMinutes: number;
   rounds: RegionalRound[];
   tiebreakerQuestionIds: string[];
@@ -78,8 +97,9 @@ export interface DecryptedVaultData {
     nationalDate: string;
   };
   sections: StudySection[];
-  questions: Question[];
-  exams: RegionalExam[];
+  questions: Question[]; // 550 section-practice questions (50 per section)
+  mockQuestions: Question[]; // 450 dedicated mock-exam & tiebreaker questions (zero overlap with section questions)
+  exams: RegionalExam[]; // 10 distinct 4-round Regional Mock Exams
   rosterSummary: RosterSummaryEntry[];
 }
 
@@ -145,7 +165,7 @@ export interface StudentProgressState {
   userId: string;
   displayName: string;
   updatedAt: number;
-  attempts: Record<string, QuestionAttempt>; // keyed by questionId (latest attempt)
+  attempts: Record<string, QuestionAttempt>;
   history: QuestionAttempt[];
   examRuns: ExamRunRecord[];
   missedIds: string[];

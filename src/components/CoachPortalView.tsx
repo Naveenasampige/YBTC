@@ -25,12 +25,13 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
   const [tab, setTab] = useState<"bank" | "print" | "team" | "logistics">("bank");
   const [search, setSearch] = useState("");
   const [sectionFilter, setSectionFilter] = useState<string>("all");
+  const [bankFilter, setBankFilter] = useState<"all" | "section" | "mock">("all");
   const [diffFilter, setDiffFilter] = useState<Difficulty | "all">("all");
   const [typeFilter, setTypeFilter] = useState<"all" | "mc" | "short">("all");
 
   // Print packet state
   const [selectedPrintExamId, setSelectedPrintExamId] = useState<string>(
-    data.exams[0]?.id || "regional-sim-1"
+    data.exams[0]?.id || "regional-mock-1"
   );
   const [printMode, setPrintMode] = useState<PrintMode>("student-packet");
 
@@ -38,15 +39,21 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
   const [importedStudents, setImportedStudents] = useState<StudentProgressState[]>([]);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
+  const allQuestions = useMemo(
+    () => [...data.questions, ...data.mockQuestions],
+    [data.questions, data.mockQuestions]
+  );
+
   const questionMap = useMemo(() => {
     const m = new Map<string, Question>();
-    for (const q of data.questions) m.set(q.id, q);
+    for (const q of allQuestions) m.set(q.id, q);
     return m;
-  }, [data.questions]);
+  }, [allQuestions]);
 
   const filteredQuestions = useMemo(() => {
     const qLower = search.trim().toLowerCase();
-    return data.questions.filter((q) => {
+    return allQuestions.filter((q) => {
+      if (bankFilter !== "all" && q.bank !== bankFilter) return false;
       if (sectionFilter !== "all" && q.sectionId !== sectionFilter) return false;
       if (diffFilter !== "all" && q.difficulty !== diffFilter) return false;
       if (typeFilter !== "all" && q.type !== typeFilter) return false;
@@ -56,7 +63,7 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
       }
       return true;
     });
-  }, [data.questions, search, sectionFilter, diffFilter, typeFilter]);
+  }, [allQuestions, bankFilter, search, sectionFilter, diffFilter, typeFilter]);
 
   const selectedExam = data.exams.find((e) => e.id === selectedPrintExamId) || data.exams[0];
 
@@ -108,7 +115,7 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
         <div className="flex flex-wrap gap-2 text-xs font-bold">
           {(
             [
-              { id: "bank", label: `Answer Key (${data.questions.length})`, icon: KeyRound },
+              { id: "bank", label: `Answer Key (${allQuestions.length})`, icon: KeyRound },
               { id: "print", label: "Printable Paper Tests", icon: Printer },
               { id: "team", label: "Team Progress Matrix", icon: Users },
               { id: "logistics", label: "Seattle Rules & Accounts", icon: FileText },
@@ -137,7 +144,7 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
       {/* TAB 1: MASTER ANSWER KEY */}
       {tab === "bank" && (
         <div className="no-print bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -148,6 +155,16 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
+
+            <select
+              value={bankFilter}
+              onChange={(e) => setBankFilter(e.target.value as "all" | "section" | "mock")}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+            >
+              <option value="all">Both Banks ({allQuestions.length})</option>
+              <option value="section">Section Practice ({data.questions.length})</option>
+              <option value="mock">10 Mock Exams ({data.mockQuestions.length})</option>
+            </select>
 
             <select
               value={sectionFilter}
@@ -185,7 +202,7 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
           </div>
 
           <div className="text-xs text-slate-500">
-            Showing <strong>{filteredQuestions.length}</strong> of {data.questions.length} encrypted questions
+            Showing <strong>{filteredQuestions.length}</strong> of {allQuestions.length} encrypted questions
           </div>
 
           <div className="space-y-2.5 max-h-[65vh] overflow-y-auto pr-1">

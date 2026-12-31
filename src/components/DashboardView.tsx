@@ -41,10 +41,13 @@ export function DashboardView({
 }: DashboardViewProps) {
   const mastery = computeSectionMastery(data.sections, data.questions, progress);
   const totalQs = data.questions.length;
-  const totalAttempted = Object.keys(progress.attempts).length;
-  const totalCorrect = Object.values(progress.attempts).filter((a) => a.correct).length;
+  const sectionQIds = new Set(data.questions.map((q) => q.id));
+  const sectionAttempts = Object.values(progress.attempts).filter((a) => sectionQIds.has(a.questionId));
+  const totalAttempted = sectionAttempts.length;
+  const totalCorrect = sectionAttempts.filter((a) => a.correct).length;
   const readinessPct = totalQs > 0 ? Math.round((totalCorrect / totalQs) * 100) : 0;
   const accuracyPct = totalAttempted > 0 ? Math.round((totalCorrect / totalAttempted) * 100) : 0;
+  const completedMockCount = new Set(progress.examRuns.map((r) => r.examId)).size;
 
   const daysLeft = getDaysUntil(data.eventInfo.dateISO);
 
@@ -137,13 +140,13 @@ export function DashboardView({
             <Trophy className="w-4 h-4 text-amber-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{progress.examRuns.length}</span>
-            <span className="text-sm text-slate-500">4-round sims</span>
+            <span className="text-2xl font-bold text-slate-900">{completedMockCount}</span>
+            <span className="text-sm text-slate-500">/ {data.exams.length} mock exams</span>
           </div>
           <div className="mt-2 text-xs text-slate-500">
             {progress.examRuns.length > 0
-              ? `Best: ${Math.max(...progress.examRuns.map((r) => r.totalScore))}/40`
-              : "Take your first 40-question sim!"}
+              ? `Best: ${Math.max(...progress.examRuns.map((r) => r.totalScore))}/40 (${progress.examRuns.length} run${progress.examRuns.length === 1 ? "" : "s"})`
+              : "10 unseen 40-Q exams ready!"}
           </div>
         </div>
 

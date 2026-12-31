@@ -7,7 +7,6 @@ import {
   Coffee,
   Play,
   Shield,
-  Shuffle,
   Trophy,
   Volume2,
   XCircle,
@@ -17,11 +16,13 @@ import type {
   ExamRunRecord,
   Question,
   RegionalExam,
+  StudentProgressState,
 } from "../types";
-import { generateDynamicRegionalExam, gradeQuestion } from "../lib/grading";
+import { gradeQuestion } from "../lib/grading";
 
 interface RegionalExamViewProps {
   data: DecryptedVaultData;
+  progress: StudentProgressState;
   onCompleteExam: (run: ExamRunRecord) => void;
   onOpenCompetitionPeriodicTable: () => void;
   onOpenCompetitionScratchpad: () => void;
@@ -47,6 +48,7 @@ interface RecordedAnswer {
 
 export function RegionalExamView({
   data,
+  progress,
   onCompleteExam,
   onOpenCompetitionPeriodicTable,
   onOpenCompetitionScratchpad,
@@ -54,15 +56,32 @@ export function RegionalExamView({
 }: RegionalExamViewProps) {
   const questionMap = useMemo(() => {
     const m = new Map<string, Question>();
-    for (const q of data.questions) m.set(q.id, q);
+    for (const q of data.mockQuestions) m.set(q.id, q);
     return m;
-  }, [data.questions]);
+  }, [data.mockQuestions]);
+
+  const bestScoreByExam = useMemo(() => {
+    const best = new Map<string, { score: number; total: number; runs: number }>();
+    for (const run of progress.examRuns) {
+      const prev = best.get(run.examId);
+      if (!prev) {
+        best.set(run.examId, { score: run.totalScore, total: run.totalQuestions, runs: 1 });
+      } else {
+        best.set(run.examId, {
+          score: Math.max(prev.score, run.totalScore),
+          total: run.totalQuestions,
+          runs: prev.runs + 1,
+        });
+      }
+    }
+    return best;
+  }, [progress.examRuns]);
 
   const [examMode, setExamMode] = useState<"competition" | "practice">("competition");
   const [activeExam, setActiveExam] = useState<RegionalExam | null>(null);
   const [phase, setPhase] = useState<ExamPhase>("select");
-  const [roundIdx, setRoundIdx] = useState(0); // 0..3
-  const [qIdx, setQIdx] = useState(0); // 0..9
+  const [roundIdx, setRoundIdx] = useState(0);
+  const [qIdx, setQIdx] = useState(0);
   const [tbIdx, setTbIdx] = useState(0);
 
   const [mcChoice, setMcChoice] = useState<number | null>(null);
@@ -92,7 +111,6 @@ export function RegionalExamView({
         ? questionMap.get(activeExam.tiebreakerQuestionIds[tbIdx])
         : undefined;
 
-  // Per-question countdown timer in Competition Mode
   useEffect(() => {
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
@@ -116,7 +134,6 @@ export function RegionalExamView({
     };
   }, [phase, roundIdx, qIdx, tbIdx, examMode]);
 
-  // Auto-submit when official timer expires
   useEffect(() => {
     if (
       examMode === "competition" &&
@@ -269,7 +286,6 @@ export function RegionalExamView({
     } else if (roundIdx < 3) {
       setPhase("round-break");
     } else {
-      // Finished all 4 rounds — offer sudden-death index-card tiebreaker or go straight to results
       if (activeExam.tiebreakerQuestionIds.length > 0) {
         setPhase("tiebreaker-prompt");
       } else {
@@ -309,26 +325,34 @@ export function RegionalExamView({
     setPhase("tiebreaker-active");
   }
 
-  // ===== EXAM LAUNCHER =====
+  // ===== EXAM LAUNCHER (10 CURATED, 100% SEPARATE MOCK EXAMS — NO GENERATOR) =====
   if (phase === "select") {
+    const completedUniqueCount = data.exams.filter((e) => bestScoreByExam.has(e.id)).length;
     return (
       <div className="space-y-6">
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                Official 2026–2027 Seattle In-Person Format
+                10 Dedicated Full-Length Regional Exams · 450 Unseen Questions
               </span>
               <h2 className="text-2xl font-bold text-slate-900 mt-1">
-                Puget Sound Regional Written Exam Simulator
+                Puget Sound Regional Written Mock Exams (#1 – #10)
               </h2>
               <p className="text-sm text-slate-600 mt-1 max-w-3xl">
-                Faithfully replicates the {data.eventInfo.dateDisplay} ({data.eventInfo.location}) Regional Challenge rules: <strong>4 Rounds × 10 Questions (40 total)</strong>, cumulative scoring with <strong>Round 4 Tiebreaker tracking</strong>, timed multiple-choice &amp; written short-answer sheets, Competition Periodic Table + blank scrap paper only, and an optional sudden-death index-card tiebreaker round.
+                Every Mock Exam contains <strong>40 completely unique official-format questions (4 Rounds × 10 Questions) plus 5 dedicated Sudden-Death Tiebreakers</strong> that NEVER appear in Section Practice or in any other Mock Exam. Replicates the {data.eventInfo.dateDisplay} ({data.eventInfo.location}) rules.
               </p>
+            </div>
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-2.5 text-center shrink-0">
+              <div className="text-2xl font-extrabold text-indigo-700">
+                {completedUniqueCount} / {data.exams.length}
+              </div>
+              <div className="text-[11px] font-bold uppercase text-indigo-900">
+                Mock Exams Completed
+              </div>
             </div>
           </div>
 
-          {/* Pace Mode Toggle */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             <button
               type="button"
@@ -349,7 +373,7 @@ export function RegionalExamView({
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-1.5">
-                Strict per-question countdown timer (25–60s auto-submit), Moderator reads question once, Competition Periodic Table &amp; blank scrap paper only.
+                Strict per-question countdown timer (auto-submits at 0s), Moderator reads question once, Competition Periodic Table &amp; blank scrap paper only.
               </p>
             </button>
 
@@ -367,65 +391,57 @@ export function RegionalExamView({
                 Team Coaching Pace (Untimed Discussion)
               </div>
               <p className="text-xs text-slate-600 mt-1.5">
-                No auto-timeout so 3–4 teammates can confer aloud, practice dividing tasks, and submit each written answer when ready.
+                No auto-timeout so teammates can confer aloud, practice dividing tasks, and submit each written answer together.
               </p>
             </button>
           </div>
         </div>
 
-        {/* Exam Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {data.exams.map((exam) => (
-            <div
-              key={exam.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-indigo-600">
-                  <span>4 ROUNDS · 40 QUESTIONS</span>
-                  <span>+5 TIEBREAKERS</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 leading-snug">{exam.title}</h3>
-                <p className="text-xs text-slate-600 leading-relaxed">{exam.subtitle}</p>
-                <div className="space-y-1 pt-1">
-                  {exam.rounds.map((r) => (
-                    <div key={r.roundNumber} className="text-[11px] text-slate-600 truncate">
-                      • <strong>R{r.roundNumber}:</strong> {r.title.replace(/^Round \d — /, "")}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => startExam(exam)}
-                className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+        {/* 10 Curated Mock Exam Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {data.exams.map((exam) => {
+            const best = bestScoreByExam.get(exam.id);
+            return (
+              <div
+                key={exam.id}
+                className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-indigo-300 flex flex-col justify-between gap-4"
               >
-                <Play className="w-4 h-4" /> Launch Full 4-Round Exam
-              </button>
-            </div>
-          ))}
-
-          {/* Dynamic Generator Card */}
-          <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl border border-indigo-800 p-5 shadow-xs flex flex-col justify-between gap-4">
-            <div className="space-y-2.5">
-              <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                <Shuffle className="w-3.5 h-3.5" /> UNLIMITED FRESH EXAMS
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider">
+                      Mock Exam #{exam.examNumber} · 4 Rounds (40 Qs + 5 TB)
+                    </span>
+                    {best ? (
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        Best: {best.score}/{best.total} ({Math.round((best.score / best.total) * 100)}%)
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                        Unseen
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900 leading-snug">{exam.title}</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">{exam.subtitle}</p>
+                  <div className="grid grid-cols-2 gap-1 pt-1 text-[11px] text-slate-600">
+                    {exam.rounds.map((r) => (
+                      <div key={r.roundNumber} className="truncate">
+                        • <strong>R{r.roundNumber}:</strong> {r.title.replace(/^Round \d\s*[—-]\s*/, "")}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => startExam(exam)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-4 h-4" />{" "}
+                  {best ? `Retake Mock Exam #${exam.examNumber}` : `Start Mock Exam #${exam.examNumber}`}
+                </button>
               </div>
-              <h3 className="text-lg font-bold leading-snug">
-                Generate Fresh 40-Question Regional Exam
-              </h3>
-              <p className="text-xs text-indigo-100/80 leading-relaxed">
-                Randomly assembles a brand-new 4-round balanced exam across all 11 official Study Guide sections, ramping smoothly from Easy (Round 1) up to Championship Hard &amp; Short Answer (Round 4) plus 5 sudden-death tiebreakers.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => startExam(generateDynamicRegionalExam(data.questions))}
-              className="w-full py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Shuffle className="w-4 h-4" /> Generate &amp; Start Now
-            </button>
-          </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -503,7 +519,7 @@ export function RegionalExamView({
           (Round 4 Tiebreaker Score: <strong>{r4Correct} / 10</strong>).
         </p>
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 text-left">
-          <strong>Optional Sudden-Death Index-Card Tiebreaker:</strong> Under Official Rules (p. 3), if a tie still persists after comparing Round 4 scores, teams answer sudden-death tiebreaker questions on index cards. Want to sharpen your team on 5 championship tiebreakers before viewing the full diagnostic report?
+          <strong>Optional Sudden-Death Index-Card Tiebreaker:</strong> Under Official Rules (p. 3), if a tie persists after Round 4 scores, teams answer sudden-death tiebreaker questions on index cards. Practice 5 dedicated tiebreakers for this mock exam now, or skip to your full diagnostic report.
         </div>
         <div className="flex flex-wrap justify-center gap-3">
           <button
@@ -556,12 +572,11 @@ export function RegionalExamView({
                 onClick={() => setPhase("select")}
                 className="px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
               >
-                New Mock Exam
+                All 10 Mock Exams
               </button>
             </div>
           </div>
 
-          {/* 4-Round Cumulative Breakdown */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-5">
             {finalRun.roundScores.map((s, i) => (
               <div
@@ -586,7 +601,6 @@ export function RegionalExamView({
             </div>
           </div>
 
-          {/* Section Accuracy Heatmap */}
           <div className="mt-6">
             <h3 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-1.5">
               <Trophy className="w-4 h-4 text-amber-500" /> Accuracy by Official Study Guide Section
@@ -622,7 +636,6 @@ export function RegionalExamView({
           </div>
         </div>
 
-        {/* Full Answer Key & Study Guide Review */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
           <h3 className="font-bold text-slate-900">Full 4-Round Written Answer Review</h3>
           {[...answers, ...tiebreakerAnswers].map((ans, idx) => {
@@ -672,7 +685,7 @@ export function RegionalExamView({
     );
   }
 
-  // ===== ACTIVE QUESTION SCREEN (ROUND 1-4 OR TIEBREAKER) =====
+  // ===== ACTIVE QUESTION SCREEN =====
   if (!currentQuestion || !activeExam) return null;
 
   const isTiebreaker = phase === "tiebreaker-active";
@@ -682,10 +695,10 @@ export function RegionalExamView({
 
   return (
     <div className="max-w-4xl mx-auto space-y-4">
-      {/* Live Official Regional Top Bar */}
       <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-md">
         <div>
           <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+            Mock #{activeExam.examNumber} ·{" "}
             {isTiebreaker
               ? "Sudden-Death Index-Card Tiebreaker"
               : `${currentRound?.title} (Round ${roundIdx + 1} of 4)`}
@@ -704,7 +717,6 @@ export function RegionalExamView({
             onClick={() => speakOnce(currentQuestion.prompt)}
             disabled={examMode === "competition" && hasSpokenCurrent}
             className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            title="Official Rule: Moderator reads each question once"
           >
             <Volume2 className="w-3.5 h-3.5 text-indigo-300" />
             {examMode === "competition" && hasSpokenCurrent
@@ -745,7 +757,6 @@ export function RegionalExamView({
         </div>
       </div>
 
-      {/* Round Progress Dots */}
       <div className="grid grid-cols-10 gap-1.5">
         {Array.from({ length: roundTotal }, (_, i) => (
           <div
@@ -761,7 +772,6 @@ export function RegionalExamView({
         ))}
       </div>
 
-      {/* Official Question Card */}
       <form
         onSubmit={handleFormSubmit}
         className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6"

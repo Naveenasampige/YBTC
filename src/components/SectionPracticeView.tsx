@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bookmark,
@@ -7,10 +8,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FlaskConical,
   Lightbulb,
   RotateCcw,
   Sparkles,
   Star,
+  Table2,
   XCircle,
 } from "lucide-react";
 import type {
@@ -35,6 +38,8 @@ interface SectionPracticeViewProps {
   onOpenScratchpad: () => void;
 }
 
+type RevisionTab = "definitions" | "formulas" | "quickfacts" | "traps";
+
 export function SectionPracticeView({
   data,
   progress,
@@ -46,6 +51,11 @@ export function SectionPracticeView({
   onOpenPeriodicTable,
   onOpenScratchpad,
 }: SectionPracticeViewProps) {
+  const allSearchableQuestions = useMemo(
+    () => [...data.questions, ...data.mockQuestions],
+    [data.questions, data.mockQuestions]
+  );
+
   const [selectedSectionId, setSelectedSectionId] = useState<string>(
     initialSectionId || data.sections[0]?.id || "sec-1"
   );
@@ -53,15 +63,17 @@ export function SectionPracticeView({
     initialDifficulty
   );
   const [onlyShortAnswer, setOnlyShortAnswer] = useState(false);
+  const [onlyUnmastered, setOnlyUnmastered] = useState(false);
   const [mode, setMode] = useState<"browse" | "quiz" | "summary">(
     initialSectionId || missedDrillOnly ? "quiz" : "browse"
   );
-  const [showStudyGuide, setShowStudyGuide] = useState(false);
+  // High-Yield Revision Studio expanded by default so kids revise before testing!
+  const [showStudyGuide, setShowStudyGuide] = useState(true);
+  const [revisionTab, setRevisionTab] = useState<RevisionTab>("definitions");
 
-  // Active quiz state
   const [quizQuestions, setQuizQuestions] = useState<Question[]>(() => {
     if (missedDrillOnly) {
-      return data.questions.filter((q) => progress.missedIds.includes(q.id));
+      return allSearchableQuestions.filter((q) => progress.missedIds.includes(q.id));
     }
     if (initialSectionId) {
       return data.questions.filter(
@@ -97,19 +109,26 @@ export function SectionPracticeView({
   const activeSection = data.sections.find((s) => s.id === selectedSectionId) || data.sections[0];
   const activeSectionStats = mastery.find((m) => m.section.id === activeSection?.id);
 
-  function startQuiz(sectionId: string, diff: Difficulty | "all", shortOnly = false) {
-    const sec = data.sections.find((s) => s.id === sectionId);
+  function filterTierQuestions(sectionId: string, diff: Difficulty | "all") {
     let qs = data.questions.filter((q) => q.sectionId === sectionId);
     if (diff !== "all") {
       qs = qs.filter((q) => q.difficulty === diff);
     } else {
-      // Order Easy -> Medium -> Hard for progressive ramp!
       const order: Record<Difficulty, number> = { easy: 0, medium: 1, hard: 2 };
       qs = [...qs].sort((a, b) => order[a.difficulty] - order[b.difficulty]);
     }
-    if (shortOnly) {
+    if (onlyShortAnswer) {
       qs = qs.filter((q) => q.type === "short");
     }
+    if (onlyUnmastered) {
+      qs = qs.filter((q) => !progress.attempts[q.id]?.correct);
+    }
+    return qs;
+  }
+
+  function startQuiz(sectionId: string, diff: Difficulty | "all") {
+    const sec = data.sections.find((s) => s.id === sectionId);
+    const qs = filterTierQuestions(sectionId, diff);
     if (qs.length === 0) return;
 
     setSelectedSectionId(sectionId);
@@ -117,8 +136,8 @@ export function SectionPracticeView({
     setQuizQuestions(qs);
     setQuizTitle(
       `Section ${sec?.roman}: ${sec?.title} — ${
-        diff === "all" ? "Full Easy → Hard Ladder" : `${diff.toUpperCase()} Tier`
-      }${shortOnly ? " (Written Short-Answer)" : ""}`
+        diff === "all" ? "Full 50-Question Easy → Hard Ramp" : `${diff.toUpperCase()} Tier`
+      }${onlyShortAnswer ? " (Short Answer)" : ""}${onlyUnmastered ? " (Unmastered)" : ""}`
     );
     setIdx(0);
     setMcChoice(null);
@@ -130,7 +149,7 @@ export function SectionPracticeView({
   }
 
   function startMissedQuiz() {
-    const qs = data.questions.filter((q) => progress.missedIds.includes(q.id));
+    const qs = allSearchableQuestions.filter((q) => progress.missedIds.includes(q.id));
     if (qs.length === 0) return;
     setQuizQuestions(qs);
     setQuizTitle(`Missed Questions Recovery Drill (${qs.length} Questions)`);
@@ -211,14 +230,13 @@ export function SectionPracticeView({
             onClick={() => setMode("browse")}
             className="text-xs font-semibold text-slate-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" /> Back to Sections
+            <ArrowLeft className="w-4 h-4" /> Back to Revision &amp; Sections
           </button>
           <div className="text-xs font-semibold text-slate-500">
             Question <strong className="text-slate-900">{idx + 1}</strong> of {quizQuestions.length}
           </div>
         </div>
 
-        {/* Progress strip */}
         <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
           <div
             className="h-full bg-indigo-600 rounded-full"
@@ -334,7 +352,7 @@ export function SectionPracticeView({
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Auto-grader accepts standard plain-text formulas (like <code>Ca3(PO4)2</code> or <code>HCO3-</code>) and ignores capitalization.
+                  Auto-grader accepts plain-text formulas (like <code>Ca3(PO4)2</code> or <code>HCO3-</code>) and ignores capitalization.
                 </p>
               </div>
             )}
@@ -436,9 +454,7 @@ export function SectionPracticeView({
             </button>
             <button
               type="button"
-              onClick={() =>
-                startQuiz(selectedSectionId, selectedDifficulty, onlyShortAnswer)
-              }
+              onClick={() => startQuiz(selectedSectionId, selectedDifficulty)}
               className="px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" /> Practice Tier Again
@@ -446,7 +462,7 @@ export function SectionPracticeView({
             {nextTier && (
               <button
                 type="button"
-                onClick={() => startQuiz(selectedSectionId, nextTier, onlyShortAnswer)}
+                onClick={() => startQuiz(selectedSectionId, nextTier)}
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 Level Up to {nextTier.toUpperCase()} <ArrowRight className="w-3.5 h-3.5" />
@@ -488,14 +504,14 @@ export function SectionPracticeView({
     );
   }
 
-  // ===== SECTION BROWSER MODE =====
+  // ===== SECTION BROWSER + RICH PRE-TEST REVISION STUDIO =====
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Left sidebar: All 11 Official Sections */}
       <div className="lg:col-span-4 space-y-2">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
-            Official 11 Sections
+            Official 11 Sections (50 Qs each)
           </h2>
           {progress.missedIds.length > 0 && (
             <button
@@ -517,7 +533,8 @@ export function SectionPracticeView({
                 type="button"
                 onClick={() => {
                   setSelectedSectionId(m.section.id);
-                  setShowStudyGuide(false);
+                  setShowStudyGuide(true);
+                  setRevisionTab("definitions");
                 }}
                 className={`w-full text-left px-3.5 py-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ${
                   active
@@ -531,7 +548,7 @@ export function SectionPracticeView({
                       active ? "text-indigo-200" : "text-indigo-600"
                     }`}
                   >
-                    Section {m.section.roman} · {m.section.pages}
+                    Section {m.section.roman} · {m.section.pages} · {m.correctCount}/{m.totalQuestions}
                   </div>
                   <div className="font-semibold text-sm truncate">{m.section.title}</div>
                 </div>
@@ -548,77 +565,220 @@ export function SectionPracticeView({
         </div>
       </div>
 
-      {/* Right panel: Active Section Easy -> Medium -> Hard Ladder & Study Guide */}
+      {/* Right panel: Rich Pre-Test High-Yield Revision + Easy -> Medium -> Hard 50-Q Ladder */}
       {activeSection && activeSectionStats && (
         <div className="lg:col-span-8 space-y-5">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                  2026–2027 Study Guide · Section {activeSection.roman} ({activeSection.pages})
-                </span>
-                <h2 className="text-2xl font-bold text-slate-900 mt-1">{activeSection.title}</h2>
-                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                  {activeSection.summary}
-                </p>
-              </div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                2026–2027 Study Guide · Section {activeSection.roman} ({activeSection.pages}) · 50 Practice Questions
+              </span>
+              <h2 className="text-2xl font-bold text-slate-900 mt-1">{activeSection.title}</h2>
+              <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                {activeSection.summary}
+              </p>
             </div>
 
-            {/* Collapsible Study Guide Key Topics & Quick Facts */}
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 overflow-hidden">
+            {/* COMPREHENSIVE PRE-TEST HIGH-YIELD REVISION STUDIO */}
+            <div className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/35 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowStudyGuide((v) => !v)}
-                className="w-full px-4 py-3 flex items-center justify-between text-left text-sm font-bold text-indigo-950 cursor-pointer"
+                className="w-full px-5 py-3.5 bg-indigo-950 text-white flex items-center justify-between text-left cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <Lightbulb className="w-4 h-4 text-amber-500" />
-                  High-Yield Study Sheet &amp; Official Quick Facts ({activeSection.pages})
+                <span className="flex items-center gap-2 font-bold text-sm">
+                  <Lightbulb className="w-4 h-4 text-amber-300" />
+                  High-Yield Pre-Test Revision Guide — Section {activeSection.roman} ({activeSection.pages})
                 </span>
-                {showStudyGuide ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                <span className="text-xs text-indigo-200 flex items-center gap-1">
+                  {showStudyGuide ? "Hide Revision Sheet" : "Open Revision Sheet"}
+                  {showStudyGuide ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
               </button>
+
               {showStudyGuide && (
-                <div className="px-4 pb-4 space-y-3 border-t border-indigo-200/70 pt-3 text-xs text-slate-800">
-                  <div>
-                    <div className="font-bold text-indigo-900 uppercase tracking-wider mb-1">
-                      Official Sub-Topics Covered:
-                    </div>
-                    <ul className="list-disc pl-5 space-y-1">
-                      {activeSection.keyTopics.map((t, i) => (
-                        <li key={i}>{t}</li>
-                      ))}
-                    </ul>
+                <div className="p-4 sm:p-5 space-y-4">
+                  {/* Revision Sub-Tabs */}
+                  <div className="flex flex-wrap gap-1.5 border-b border-indigo-200 pb-3 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setRevisionTab("definitions")}
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer ${
+                        revisionTab === "definitions"
+                          ? "bg-indigo-600 text-white"
+                          : "bg-white text-slate-700 border border-slate-200 hover:bg-indigo-50"
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" /> Key Terms ({activeSection.coreDefinitions.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRevisionTab("formulas")}
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer ${
+                        revisionTab === "formulas"
+                          ? "bg-indigo-600 text-white"
+                          : "bg-white text-slate-700 border border-slate-200 hover:bg-indigo-50"
+                      }`}
+                    >
+                      <Table2 className="w-3.5 h-3.5" /> Rules, Formulas &amp; Tables
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRevisionTab("quickfacts")}
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer ${
+                        revisionTab === "quickfacts"
+                          ? "bg-amber-500 text-slate-950"
+                          : "bg-white text-slate-700 border border-slate-200 hover:bg-amber-50"
+                      }`}
+                    >
+                      <FlaskConical className="w-3.5 h-3.5" /> CEF Quick Facts ({activeSection.quickFacts.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRevisionTab("traps")}
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer ${
+                        revisionTab === "traps"
+                          ? "bg-rose-600 text-white"
+                          : "bg-white text-slate-700 border border-slate-200 hover:bg-rose-50"
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" /> Exam Traps ({activeSection.examTraps.length})
+                    </button>
                   </div>
-                  <div>
-                    <div className="font-bold text-amber-900 uppercase tracking-wider mb-1">
-                      Regional Competition Quick Facts &amp; Must-Know Tips:
-                    </div>
-                    <ul className="list-disc pl-5 space-y-1">
-                      {activeSection.studyTips.map((tip, i) => (
-                        <li key={i}>{tip}</li>
+
+                  {/* Tab 1: Core Definitions */}
+                  {revisionTab === "definitions" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {activeSection.coreDefinitions.map((item, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl bg-white border border-indigo-100 p-3 shadow-2xs"
+                        >
+                          <div className="font-bold text-xs text-indigo-900">{item.term}</div>
+                          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                            {item.definition}
+                          </p>
+                        </div>
                       ))}
-                    </ul>
-                  </div>
+                    </div>
+                  )}
+
+                  {/* Tab 2: Formulas, Rules & Reference Tables */}
+                  {revisionTab === "formulas" && (
+                    <div className="space-y-4">
+                      <div className="rounded-xl bg-white border border-indigo-100 p-4 space-y-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                          Must-Know Rules, Formulas &amp; Patterns
+                        </div>
+                        <ul className="list-disc pl-5 space-y-1.5 text-xs text-slate-800 leading-relaxed">
+                          {activeSection.formulasAndRules.map((rule, i) => (
+                            <li key={i}>{rule}</li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      {activeSection.referenceTables?.map((tbl, tIdx) => (
+                        <div
+                          key={tIdx}
+                          className="rounded-xl bg-white border border-slate-200 overflow-hidden"
+                        >
+                          <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 font-bold text-xs text-slate-800">
+                            {tbl.title}
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs border-collapse">
+                              <thead>
+                                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                                  {tbl.headers.map((h, hi) => (
+                                    <th key={hi} className="px-3 py-2 font-bold">
+                                      {h}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {tbl.rows.map((row, ri) => (
+                                  <tr key={ri} className="hover:bg-slate-50/70">
+                                    {row.map((cell, ci) => (
+                                      <td
+                                        key={ci}
+                                        className={`px-3 py-2 ${
+                                          ci === 0 ? "font-semibold text-slate-900" : "text-slate-700"
+                                        }`}
+                                      >
+                                        {cell}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Tab 3: Official CEF Quick Facts */}
+                  {revisionTab === "quickfacts" && (
+                    <div className="space-y-2">
+                      {activeSection.quickFacts.map((fact, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 leading-relaxed flex items-start gap-2.5"
+                        >
+                          <span className="font-extrabold text-amber-700 shrink-0">#{i + 1}</span>
+                          <span>{fact}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Tab 4: Regional Exam Traps & Confusing Pairs */}
+                  {revisionTab === "traps" && (
+                    <div className="space-y-2">
+                      {activeSection.examTraps.map((trap, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-950 leading-relaxed flex items-start gap-2.5"
+                        >
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                          <span>{trap}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Easy -> Medium -> Hard Progressive Ladder */}
-            <div className="space-y-3">
+            {/* Easy -> Medium -> Hard Progressive 50-Question Ladder */}
+            <div className="space-y-3 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 text-indigo-600" />
-                  Progressive Difficulty Ladder (Easy → Medium → Hard)
+                  50-Question Practice Ladder (Easy → Medium → Hard)
                 </h3>
-                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={onlyShortAnswer}
-                    onChange={(e) => setOnlyShortAnswer(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
-                  />
-                  Written Short-Answer Questions Only
-                </label>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={onlyUnmastered}
+                      onChange={(e) => setOnlyUnmastered(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    Unmastered Only
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={onlyShortAnswer}
+                      onChange={(e) => setOnlyShortAnswer(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    Short-Answer Only
+                  </label>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -648,12 +808,7 @@ export function SectionPracticeView({
                   ] as const
                 ).map((tier) => {
                   const stats = activeSectionStats.byDifficulty[tier.diff];
-                  const matchingCount = data.questions.filter(
-                    (q) =>
-                      q.sectionId === activeSection.id &&
-                      q.difficulty === tier.diff &&
-                      (!onlyShortAnswer || q.type === "short")
-                  ).length;
+                  const matchingCount = filterTierQuestions(activeSection.id, tier.diff).length;
 
                   return (
                     <div
@@ -676,7 +831,7 @@ export function SectionPracticeView({
                       <button
                         type="button"
                         disabled={matchingCount === 0}
-                        onClick={() => startQuiz(activeSection.id, tier.diff, onlyShortAnswer)}
+                        onClick={() => startQuiz(activeSection.id, tier.diff)}
                         className={`w-full py-2 px-3 rounded-lg text-white text-xs font-bold cursor-pointer disabled:opacity-40 ${tier.btnClass}`}
                       >
                         Start ({matchingCount} Qs)
@@ -688,11 +843,12 @@ export function SectionPracticeView({
 
               <button
                 type="button"
-                onClick={() => startQuiz(activeSection.id, "all", onlyShortAnswer)}
-                className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-2"
+                disabled={filterTierQuestions(activeSection.id, "all").length === 0}
+                onClick={() => startQuiz(activeSection.id, "all")}
+                className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-4 h-4 text-amber-300" />
-                Run Full Section {activeSection.roman} Ramp (Easy → Medium → Hard Sequentially)
+                Run Full Section {activeSection.roman} Ramp ({filterTierQuestions(activeSection.id, "all").length} Questions: Easy → Medium → Hard)
               </button>
             </div>
           </div>

@@ -60,6 +60,7 @@ export default function App() {
     const m = new Map<string, Question>();
     if (session) {
       for (const q of session.data.questions) m.set(q.id, q);
+      for (const q of session.data.mockQuestions) m.set(q.id, q);
     }
     return m;
   }, [session]);
@@ -305,6 +306,7 @@ export default function App() {
         {activeTab === "exams" && (
           <RegionalExamView
             data={session.data}
+            progress={progress}
             onCompleteExam={handleCompleteExam}
             onOpenCompetitionPeriodicTable={() => {
               setPeriodicCompMode(true);
