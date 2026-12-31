@@ -1,0 +1,17 @@
+# Dependencies & Build Output
+node_modules/
+dist/
+.vite/
+
+# Private Plaintext Credentials & Unencrypted Question Source
+# NEVER commit plaintext usernames, passwords, or unencrypted bank files!
+# Only the AES-256-GCM encrypted vault (public/vault.enc.json) is committed.
+private-content/
+.env
+.env.local
+.env.*.local
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
