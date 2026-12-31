@@ -27,8 +27,11 @@ import { ScratchpadModal } from "./components/ScratchpadModal";
 
 type ActiveTab = "dashboard" | "practice" | "exams" | "coach";
 
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // Auto-lock after 30 minutes of inactivity
+
 export default function App() {
   const [session, setSession] = useState<UnlockedSession | null>(null);
+  const [lockedReason, setLockedReason] = useState<string | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
   const [progress, setProgress] = useState<StudentProgressState | null>(null);
@@ -65,18 +68,52 @@ export default function App() {
     return m;
   }, [session]);
 
-  function handleUnlocked(unlocked: UnlockedSession) {
-    setSession(unlocked);
-    setProgress(loadProgress(unlocked.profile.userId, unlocked.profile.displayName));
-    setActiveTab("dashboard");
-  }
-
-  function handleSignOut() {
+  const handleSignOut = useCallback((reason?: string) => {
     clearTabSession();
     setSession(null);
     setProgress(null);
     setActiveTab("dashboard");
     setExamRunning(false);
+    setLockedReason(reason || null);
+    document.title = "Private Study Portal";
+  }, []);
+
+  // Update browser tab title only after cryptographic unlock
+  useEffect(() => {
+    if (session) {
+      document.title = "Puget Sound Team Portal — CEF Challenge Prep";
+    } else {
+      document.title = "Private Study Portal";
+    }
+  }, [session]);
+
+  // 30-minute idle auto-lock so unattended laptops automatically wipe in-memory keys
+  useEffect(() => {
+    if (!session) return;
+    let timer = window.setTimeout(() => {
+      handleSignOut("Portal automatically locked after 30 minutes of inactivity.");
+    }, IDLE_TIMEOUT_MS);
+
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        handleSignOut("Portal automatically locked after 30 minutes of inactivity.");
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "scroll"];
+    for (const ev of events) window.addEventListener(ev, resetTimer, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const ev of events) window.removeEventListener(ev, resetTimer);
+    };
+  }, [session, handleSignOut]);
+
+  function handleUnlocked(unlocked: UnlockedSession) {
+    setLockedReason(null);
+    setSession(unlocked);
+    setProgress(loadProgress(unlocked.profile.userId, unlocked.profile.displayName));
+    setActiveTab("dashboard");
   }
 
   const handleRecordAttempt = useCallback((attempt: QuestionAttempt) => {
@@ -103,10 +140,10 @@ export default function App() {
   }
 
   if (!session || !progress) {
-    return <LoginGate onUnlocked={handleUnlocked} />;
+    return <LoginGate onUnlocked={handleUnlocked} lockedReason={lockedReason} />;
   }
 
-  const isCoach = session.profile.role === "coach";
+  const isCoach = session.isCryptographicallyVerifiedCoach && session.profile.role === "coach";
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -210,7 +247,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={() => handleSignOut()}
               className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               title="Lock & Sign Out"
             >

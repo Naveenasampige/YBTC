@@ -1,6 +1,17 @@
-import type { DecryptedVaultData, EncryptedVaultFile, UserProfile } from "../types";
+import type {
+  CoachOnlyData,
+  DecryptedVaultData,
+  EncryptedVaultFile,
+  UserProfile,
+} from "../types";
 
-const SESSION_STORAGE_KEY = "cef_prep_unlocked_session_v1";
+const SESSION_STORAGE_KEY = "cef_prep_tab_key_v3";
+
+interface DecryptedSlotEnvelope {
+  studentKeyB64: string;
+  coachKeyB64: string | null;
+  profile: UserProfile;
+}
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(b64);
@@ -20,27 +31,21 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function sha256Base64(text: string): Promise<string> {
-  const enc = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", enc);
-  return bytesToBase64(new Uint8Array(digest));
-}
-
-async function deriveUserKey(
+async function deriveUserKeyRaw(
   normUser: string,
   password: string,
   saltB64: string,
   iterations: number
-): Promise<CryptoKey> {
+): Promise<ArrayBuffer> {
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(`${normUser}\u0000${password}`),
     "PBKDF2",
     false,
-    ["deriveKey"]
+    ["deriveBits"]
   );
 
-  return crypto.subtle.deriveKey(
+  return crypto.subtle.deriveBits(
     {
       name: "PBKDF2",
       salt: base64ToBytes(saltB64),
@@ -48,6 +53,14 @@ async function deriveUserKey(
       hash: "SHA-256",
     },
     keyMaterial,
+    256
+  );
+}
+
+async function importAesKey(rawKey: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    "raw",
+    rawKey,
     { name: "AES-GCM", length: 256 },
     false,
     ["decrypt"]
@@ -81,12 +94,63 @@ export async function fetchEncryptedVault(): Promise<EncryptedVaultFile> {
 export interface UnlockedSession {
   profile: UserProfile;
   data: DecryptedVaultData;
+  isCryptographicallyVerifiedCoach: boolean;
 }
 
+async function decryptVaultsFromEnvelope(
+  vaultFile: EncryptedVaultFile,
+  envelope: DecryptedSlotEnvelope
+): Promise<UnlockedSession> {
+  const studentKey = await importAesKey(base64ToBytes(envelope.studentKeyB64));
+  const studentPlainRaw = await aesGcmDecrypt(
+    studentKey,
+    vaultFile.studentVault.iv,
+    vaultFile.studentVault.ciphertext
+  );
+  const studentData = JSON.parse(new TextDecoder().decode(studentPlainRaw)) as Omit<
+    DecryptedVaultData,
+    "rosterSummary"
+  >;
+
+  let rosterSummary: CoachOnlyData["rosterSummary"] = [];
+  let isCoachVerified = false;
+
+  // Coach access requires cryptographically decrypting coachVault with coachKeyB64
+  if (envelope.profile.role === "coach" && envelope.coachKeyB64) {
+    const coachKey = await importAesKey(base64ToBytes(envelope.coachKeyB64));
+    const coachPlainRaw = await aesGcmDecrypt(
+      coachKey,
+      vaultFile.coachVault.iv,
+      vaultFile.coachVault.ciphertext
+    );
+    const coachData = JSON.parse(new TextDecoder().decode(coachPlainRaw)) as CoachOnlyData;
+    rosterSummary = coachData.rosterSummary;
+    isCoachVerified = Boolean(coachData.coachToken);
+  }
+
+  return {
+    profile: {
+      ...envelope.profile,
+      // Enforce cryptographically verified role — impossible to spoof via DOM/storage edits
+      role: isCoachVerified ? "coach" : "student",
+    },
+    data: {
+      ...studentData,
+      rosterSummary,
+    },
+    isCryptographicallyVerifiedCoach: isCoachVerified,
+  };
+}
+
+/**
+ * Constant-time, zero-userHash authentication:
+ * Evaluates PBKDF2-HMAC-SHA256 (600,000 iterations) across ALL slots before deciding,
+ * preventing both offline username enumeration and login timing side-channels.
+ */
 export async function unlockVaultWithCredentials(
   username: string,
   password: string,
-  rememberInTab = true
+  rememberInTab = false
 ): Promise<UnlockedSession> {
   const vaultFile = await fetchEncryptedVault();
   const normUser = username.trim().toLowerCase();
@@ -94,75 +158,72 @@ export async function unlockVaultWithCredentials(
     throw new Error("Please enter both your team username and password.");
   }
 
-  const userHash = await sha256Base64(`${normUser}:${vaultFile.siteSalt}`);
-  const slot = vaultFile.slots.find((s) => s.userHash === userHash);
+  let matched: {
+    slotIndex: number;
+    userKeyB64: string;
+    envelope: DecryptedSlotEnvelope;
+  } | null = null;
 
-  if (!slot) {
-    // Perform a dummy PBKDF2 derivation to keep timing uniform and prevent username enumeration
-    await deriveUserKey(normUser, password, vaultFile.siteSalt, Math.min(vaultFile.iterations, 60000));
+  // Always iterate every slot so execution time is constant whether user exists or not
+  await Promise.all(
+    vaultFile.slots.map(async (slot, slotIndex) => {
+      try {
+        const rawKey = await deriveUserKeyRaw(normUser, password, slot.salt, vaultFile.iterations);
+        const aesKey = await importAesKey(rawKey);
+        const envRaw = await aesGcmDecrypt(aesKey, slot.iv, slot.envelope);
+        const envelope = JSON.parse(new TextDecoder().decode(envRaw)) as DecryptedSlotEnvelope;
+        matched = {
+          slotIndex,
+          userKeyB64: bytesToBase64(new Uint8Array(rawKey)),
+          envelope,
+        };
+      } catch {
+        // Expected GCM authentication failure for non-matching slots
+      }
+    })
+  );
+
+  if (!matched) {
     throw new Error("Invalid username or password.");
   }
 
-  try {
-    const userKey = await deriveUserKey(normUser, password, slot.salt, vaultFile.iterations);
-    const [masterKeyRaw, profileRaw] = await Promise.all([
-      aesGcmDecrypt(userKey, slot.keyIv, slot.wrappedKey),
-      aesGcmDecrypt(userKey, slot.profileIv, slot.profileCiphertext),
-    ]);
+  const found = matched as {
+    slotIndex: number;
+    userKeyB64: string;
+    envelope: DecryptedSlotEnvelope;
+  };
+  const session = await decryptVaultsFromEnvelope(vaultFile, found.envelope);
 
-    const profile = JSON.parse(new TextDecoder().decode(profileRaw)) as UserProfile;
-
-    const masterKey = await crypto.subtle.importKey(
-      "raw",
-      masterKeyRaw,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["decrypt"]
+  if (rememberInTab) {
+    // Store ONLY slotIndex + derived userKey; NO editable plaintext profile or role!
+    // On restore, profile & role are re-decrypted and verified via AES-GCM tag.
+    sessionStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({
+        slotIndex: found.slotIndex,
+        userKeyB64: found.userKeyB64,
+      })
     );
-
-    const vaultPlainRaw = await aesGcmDecrypt(
-      masterKey,
-      vaultFile.vault.iv,
-      vaultFile.vault.ciphertext
-    );
-    const data = JSON.parse(new TextDecoder().decode(vaultPlainRaw)) as DecryptedVaultData;
-
-    if (rememberInTab) {
-      sessionStorage.setItem(
-        SESSION_STORAGE_KEY,
-        JSON.stringify({
-          masterKeyB64: bytesToBase64(new Uint8Array(masterKeyRaw)),
-          profile,
-        })
-      );
-    }
-
-    return { profile, data };
-  } catch {
-    throw new Error("Invalid username or password.");
+  } else {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
   }
+
+  return session;
 }
 
 export async function restoreTabSession(): Promise<UnlockedSession | null> {
   try {
     const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { masterKeyB64: string; profile: UserProfile };
+    const parsed = JSON.parse(raw) as { slotIndex: number; userKeyB64: string };
     const vaultFile = await fetchEncryptedVault();
-    const masterKey = await crypto.subtle.importKey(
-      "raw",
-      base64ToBytes(parsed.masterKeyB64),
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["decrypt"]
-    );
-    const vaultPlainRaw = await aesGcmDecrypt(
-      masterKey,
-      vaultFile.vault.iv,
-      vaultFile.vault.ciphertext
-    );
-    const data = JSON.parse(new TextDecoder().decode(vaultPlainRaw)) as DecryptedVaultData;
-    return { profile: parsed.profile, data };
+    const slot = vaultFile.slots[parsed.slotIndex];
+    if (!slot) throw new Error("Invalid slot");
+
+    const aesKey = await importAesKey(base64ToBytes(parsed.userKeyB64));
+    const envRaw = await aesGcmDecrypt(aesKey, slot.iv, slot.envelope);
+    const envelope = JSON.parse(new TextDecoder().decode(envRaw)) as DecryptedSlotEnvelope;
+    return await decryptVaultsFromEnvelope(vaultFile, envelope);
   } catch {
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
     return null;

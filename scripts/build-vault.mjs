@@ -5,7 +5,10 @@ import path from "node:path";
 const ROOT = process.cwd();
 const PRIVATE_DIR = path.join(ROOT, "private-content");
 const OUTPUT_FILE = path.join(ROOT, "public", "vault.enc.json");
-const ITERATIONS = 310000;
+
+// OWASP 2024-2026 recommended minimum for PBKDF2-HMAC-SHA256
+const ITERATIONS = 600000;
+const MIN_PASSWORD_LENGTH = 12;
 
 function readJson(filePath) {
   if (!fs.existsSync(filePath)) {
@@ -76,7 +79,6 @@ function auditQuestionQuality(allQuestions, label) {
     `   [${label} Quality Audit] MC: ${mc.length} | A:${pcts[0]}% B:${pcts[1]}% C:${pcts[2]}% D:${pcts[3]}% | Avg Correct/Distractor Len Ratio: ${avgRatio} | Strictly Longest=Correct: ${longestPct}%`
   );
 
-  // Enforce option balance (no single letter > 32% or < 18%)
   for (let i = 0; i < 4; i++) {
     const pct = (counts[i] / totalMc) * 100;
     if (pct > 32 || pct < 18) {
@@ -97,7 +99,6 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
   const seenIds = new Set();
   const seenPrompts = new Set();
 
-  // 1. Validate every section has rich High-Yield revision content & exactly 50 section questions
   const secCounts = {};
   for (const s of sections) {
     secCounts[s.id] = 0;
@@ -120,7 +121,7 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
 
     const np = normalizePrompt(q.prompt);
     if (seenPrompts.has(np)) {
-      throw new Error(`Duplicate or overlapping question prompt detected for ${q.id}: "${q.prompt.slice(0, 80)}"`);
+      throw new Error(`Duplicate or overlapping question prompt detected for ${q.id}`);
     }
     seenPrompts.add(np);
 
@@ -157,7 +158,7 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
 
   for (const s of sections) {
     if (secCounts[s.id] !== 50) {
-      throw new Error(`Section ${s.id} (${s.title}) must have exactly 50 questions (found ${secCounts[s.id]})`);
+      throw new Error(`Section ${s.id} must have exactly 50 questions (found ${secCounts[s.id]})`);
     }
   }
 
@@ -171,7 +172,6 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
     mockIdSet.add(q.id);
   }
 
-  // 2. Validate exactly 10 completely separate Mock Exams (zero reuse across exams & zero reuse from section bank)
   if (exams.length !== 10) {
     throw new Error(`Must have exactly 10 Regional Mock Exams (found ${exams.length})`);
   }
@@ -183,11 +183,11 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
     }
     for (const r of exam.rounds) {
       if (r.questionIds.length !== 10) {
-        throw new Error(`Exam ${exam.id} Round ${r.roundNumber} must have 10 questions (found ${r.questionIds.length})`);
+        throw new Error(`Exam ${exam.id} Round ${r.roundNumber} must have 10 questions`);
       }
       for (const qid of r.questionIds) {
         if (!mockIdSet.has(qid)) {
-          throw new Error(`Exam ${exam.id} references ${qid} which is NOT in the dedicated mock-questions bank!`);
+          throw new Error(`Exam ${exam.id} references ${qid} outside mock-questions bank`);
         }
         if (usedInExams.has(qid)) {
           throw new Error(`Question ${qid} is reused across multiple mock exams!`);
@@ -199,25 +199,23 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
       throw new Error(`Exam ${exam.id} must have 5 dedicated tiebreaker questions`);
     }
     for (const tid of exam.tiebreakerQuestionIds) {
-      if (!mockIdSet.has(tid)) {
-        throw new Error(`Exam ${exam.id} tiebreaker ${tid} is NOT in the dedicated mock-questions bank!`);
-      }
-      if (usedInExams.has(tid)) {
-        throw new Error(`Tiebreaker ${tid} is reused!`);
+      if (!mockIdSet.has(tid) || usedInExams.has(tid)) {
+        throw new Error(`Tiebreaker ${tid} invalid or reused`);
       }
       usedInExams.add(tid);
     }
   }
 
-  // 3. Validate accounts
   if (!Array.isArray(accounts.users) || accounts.users.length === 0) {
     throw new Error("accounts.local.json must contain at least one user");
   }
   const seenUsers = new Set();
   for (const u of accounts.users) {
     const norm = u.username.trim().toLowerCase();
-    if (!norm || !u.password || u.password.length < 6) {
-      throw new Error(`Account "${u.username}" must have a username and password of at least 6 characters`);
+    if (!norm || !u.password || u.password.length < MIN_PASSWORD_LENGTH) {
+      throw new Error(
+        `Account "${u.username}" must have a strong password of at least ${MIN_PASSWORD_LENGTH} characters`
+      );
     }
     if (seenUsers.has(norm)) {
       throw new Error(`Duplicate username in accounts.local.json: ${norm}`);
@@ -225,9 +223,17 @@ function validateVaultContent(sections, sectionQuestions, mockQuestions, exams, 
     seenUsers.add(norm);
   }
 
-  // 4. Quality & Anti-Bias Audits
   auditQuestionQuality(sectionQuestions, "Section Bank (550)");
   auditQuestionQuality(mockQuestions, "Mock Exams Bank (450)");
+}
+
+function shuffleArray(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 function buildVault() {
@@ -247,7 +253,8 @@ function buildVault() {
     grade: u.grade,
   }));
 
-  const payload = {
+  // Separate payloads so students NEVER receive the Coach cryptographic key or Coach roster!
+  const studentPayload = {
     season: "2026–2027",
     eventInfo: {
       name: "Puget Sound Regional Challenge (Seattle — Inaugural In-Person Event)",
@@ -267,23 +274,29 @@ function buildVault() {
     questions: sectionQuestions,
     mockQuestions,
     exams,
-    rosterSummary,
   };
 
-  const masterKey = crypto.randomBytes(32);
-  const siteSaltBuf = crypto.randomBytes(16);
-  const siteSalt = siteSaltBuf.toString("base64");
+  const coachPayload = {
+    rosterSummary,
+    coachToken: crypto.randomBytes(16).toString("hex"),
+  };
 
-  const payloadBuf = Buffer.from(JSON.stringify(payload), "utf8");
-  const encryptedVault = aesGcmEncrypt(masterKey, payloadBuf);
+  // Two independent 256-bit AES-GCM keys
+  const studentVaultKey = crypto.randomBytes(32);
+  const coachVaultKey = crypto.randomBytes(32);
 
-  const slots = accounts.users.map((u) => {
+  const encryptedStudentVault = aesGcmEncrypt(
+    studentVaultKey,
+    Buffer.from(JSON.stringify(studentPayload), "utf8")
+  );
+  const encryptedCoachVault = aesGcmEncrypt(
+    coachVaultKey,
+    Buffer.from(JSON.stringify(coachPayload), "utf8")
+  );
+
+  // Create one zero-metadata, zero-userHash AES-256-GCM slot per user and randomize slot order
+  const rawSlots = accounts.users.map((u) => {
     const normUser = u.username.trim().toLowerCase();
-    const userHash = crypto
-      .createHash("sha256")
-      .update(`${normUser}:${siteSalt}`)
-      .digest("base64");
-
     const saltBuf = crypto.randomBytes(16);
     const derivedKey = crypto.pbkdf2Sync(
       `${normUser}\u0000${u.password}`,
@@ -293,50 +306,54 @@ function buildVault() {
       "sha256"
     );
 
-    const wrapped = aesGcmEncrypt(derivedKey, masterKey);
-    const profileObj = {
-      userId: u.userId,
-      username: normUser,
-      displayName: u.displayName,
-      role: u.role,
-      grade: u.grade,
-      teamName: accounts.teamName || "Puget Sound CEF Team",
+    const envelopeObj = {
+      studentKeyB64: studentVaultKey.toString("base64"),
+      // CRITICAL: Only coach accounts wrap coachVaultKey; student slots contain null!
+      coachKeyB64: u.role === "coach" ? coachVaultKey.toString("base64") : null,
+      profile: {
+        userId: u.userId,
+        username: normUser,
+        displayName: u.displayName,
+        role: u.role,
+        grade: u.grade,
+        teamName: accounts.teamName || "Puget Sound CEF Team",
+      },
     };
-    const encryptedProfile = aesGcmEncrypt(
+
+    const encryptedEnvelope = aesGcmEncrypt(
       derivedKey,
-      Buffer.from(JSON.stringify(profileObj), "utf8")
+      Buffer.from(JSON.stringify(envelopeObj), "utf8")
     );
 
     return {
-      userHash,
       salt: saltBuf.toString("base64"),
-      keyIv: wrapped.iv,
-      wrappedKey: wrapped.ciphertext,
-      profileIv: encryptedProfile.iv,
-      profileCiphertext: encryptedProfile.ciphertext,
+      iv: encryptedEnvelope.iv,
+      envelope: encryptedEnvelope.ciphertext,
     };
   });
 
+  // Shuffle slot order so index 0 does not reveal who is Coach
+  const slots = shuffleArray(rawSlots);
+
+  // Zero unauthenticated metadata leakage (no teamName, no season, no userHash)
   const out = {
-    version: 2,
+    version: 3,
     generatedAt: new Date().toISOString(),
-    siteSalt,
     iterations: ITERATIONS,
-    meta: {
-      teamName: accounts.teamName || "Puget Sound CEF Team",
-      season: "2026–2027",
-      accountCount: slots.length,
-    },
     slots,
-    vault: encryptedVault,
+    studentVault: encryptedStudentVault,
+    coachVault: encryptedCoachVault,
   };
 
   fs.mkdirSync(path.dirname(OUTPUT_FILE), { recursive: true });
   fs.writeFileSync(OUTPUT_FILE, JSON.stringify(out), "utf8");
 
-  console.log("✅ Encrypted vault generated:", OUTPUT_FILE);
+  console.log("✅ Security-Hardened v3 Encrypted Vault generated:", OUTPUT_FILE);
   console.log(
-    `   Sections: ${sections.length} | Section Bank: ${sectionQuestions.length} (50/sec) | Dedicated Mock Bank: ${mockQuestions.length} (10 Exams × 45) | Total Unique: ${sectionQuestions.length + mockQuestions.length}`
+    `   KDF: PBKDF2-HMAC-SHA256 (${ITERATIONS.toLocaleString()} iterations) | Zero userHash | Dual-Key Coach Isolation`
+  );
+  console.log(
+    `   Sections: ${sections.length} | Section Bank: ${sectionQuestions.length} | Dedicated Mock Bank: ${mockQuestions.length} | Total Unique: ${sectionQuestions.length + mockQuestions.length}`
   );
   console.log(
     `   Authorized Accounts: ${slots.length} | Vault Size: ${(fs.statSync(OUTPUT_FILE).size / 1024).toFixed(1)} KB`

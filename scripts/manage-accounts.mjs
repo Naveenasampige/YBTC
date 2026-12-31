@@ -55,8 +55,8 @@ if (!cmd || cmd === "list") {
   saveAndRebuild(data);
 } else if (cmd === "passwd") {
   const [username, newPassword] = args;
-  if (!username || !newPassword || newPassword.length < 6) {
-    console.error("Usage: npm run vault:accounts -- passwd <username> <newPassword (min 6 chars)>");
+  if (!username || !newPassword || newPassword.length < 12) {
+    console.error("Usage: npm run vault:accounts -- passwd <username> <newPassword (min 12 chars)>");
     process.exit(1);
   }
   const data = loadAccounts();

@@ -72,20 +72,62 @@ export function CoachPortalView({ data }: CoachPortalViewProps) {
     if (!files || files.length === 0) return;
     setImportMsg(null);
 
-    Array.from(files).forEach((file) => {
+    const MAX_FILE_BYTES = 512 * 1024; // 512 KB cap to prevent memory DoS
+    const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+    Array.from(files).slice(0, 20).forEach((file) => {
+      if (file.size > MAX_FILE_BYTES) {
+        setImportMsg(`Skipped ${file.name}: exceeds 512 KB maximum size.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const parsed = JSON.parse(String(reader.result)) as StudentProgressState;
-          if (!parsed.userId || !parsed.attempts) {
-            setImportMsg(`Skipped ${file.name}: not a valid CEF student progress file.`);
+          const parsed = JSON.parse(String(reader.result), (key, value) =>
+            FORBIDDEN_KEYS.has(key) ? undefined : value
+          ) as Partial<StudentProgressState>;
+
+          const validUserId =
+            typeof parsed.userId === "string" &&
+            parsed.userId.trim().length > 0 &&
+            parsed.userId.length <= 64;
+          const validName =
+            typeof parsed.displayName === "string" &&
+            parsed.displayName.trim().length > 0 &&
+            parsed.displayName.length <= 80;
+          const validAttempts =
+            parsed.attempts !== null &&
+            typeof parsed.attempts === "object" &&
+            !Array.isArray(parsed.attempts);
+          const validExamRuns = Array.isArray(parsed.examRuns);
+
+          if (!validUserId || !validName || !validAttempts || !validExamRuns) {
+            setImportMsg(`Skipped ${file.name}: failed strict progress schema validation.`);
             return;
           }
+
+          const sanitized: StudentProgressState = {
+            userId: parsed.userId!.trim(),
+            displayName: parsed.displayName!.trim().slice(0, 80),
+            updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+            attempts: parsed.attempts!,
+            history: Array.isArray(parsed.history) ? parsed.history.slice(0, 500) : [],
+            examRuns: parsed.examRuns!.slice(0, 50),
+            missedIds: Array.isArray(parsed.missedIds)
+              ? parsed.missedIds.filter((id): id is string => typeof id === "string").slice(0, 1000)
+              : [],
+            bookmarkedIds: Array.isArray(parsed.bookmarkedIds)
+              ? parsed.bookmarkedIds.filter((id): id is string => typeof id === "string").slice(0, 1000)
+              : [],
+            streakDays: typeof parsed.streakDays === "number" ? Math.max(0, parsed.streakDays) : 0,
+            lastActiveDate: typeof parsed.lastActiveDate === "string" ? parsed.lastActiveDate.slice(0, 20) : "",
+          };
+
           setImportedStudents((prev) => {
-            const without = prev.filter((p) => p.userId !== parsed.userId);
-            return [...without, parsed];
+            const without = prev.filter((p) => p.userId !== sanitized.userId);
+            return [...without, sanitized];
           });
-          setImportMsg(`Loaded progress report for ${parsed.displayName}.`);
+          setImportMsg(`Loaded verified progress report for ${sanitized.displayName}.`);
         } catch {
           setImportMsg(`Error reading ${file.name}: invalid JSON.`);
         }

@@ -81,6 +81,11 @@ export interface RosterSummaryEntry {
   grade?: string;
 }
 
+export interface CoachOnlyData {
+  rosterSummary: RosterSummaryEntry[];
+  coachToken: string;
+}
+
 export interface DecryptedVaultData {
   season: string;
   eventInfo: {
@@ -97,33 +102,35 @@ export interface DecryptedVaultData {
     nationalDate: string;
   };
   sections: StudySection[];
-  questions: Question[]; // 550 section-practice questions (50 per section)
-  mockQuestions: Question[]; // 450 dedicated mock-exam & tiebreaker questions (zero overlap with section questions)
-  exams: RegionalExam[]; // 10 distinct 4-round Regional Mock Exams
+  questions: Question[];
+  mockQuestions: Question[];
+  exams: RegionalExam[];
+  /** Only populated when cryptographically decrypted by a Coach key slot; empty for students */
   rosterSummary: RosterSummaryEntry[];
 }
 
+/**
+ * Security-hardened v3 encrypted slot:
+ * - NO plaintext username, NO fast SHA-256 userHash (eliminates offline username enumeration)
+ * - Single AES-256-GCM envelope holds { profile, studentKeyB64, coachKeyB64? }
+ * - Tampering with role or ciphertext fails GCM tag verification
+ */
 export interface EncryptedSlot {
-  userHash: string;
   salt: string;
-  keyIv: string;
-  wrappedKey: string;
-  profileIv: string;
-  profileCiphertext: string;
+  iv: string;
+  envelope: string;
 }
 
 export interface EncryptedVaultFile {
   version: number;
   generatedAt: string;
-  siteSalt: string;
   iterations: number;
-  meta: {
-    teamName: string;
-    season: string;
-    accountCount: number;
-  };
   slots: EncryptedSlot[];
-  vault: {
+  studentVault: {
+    iv: string;
+    ciphertext: string;
+  };
+  coachVault: {
     iv: string;
     ciphertext: string;
   };
